@@ -11,6 +11,9 @@ from .db import get_conn, init_db
 from .llm import LLMError, get_llm, parse_meta
 from .schemas import DecisionIn
 
+# Drafts the model itself is unsure about are always escalated to a human.
+LOW_CONFIDENCE_THRESHOLD = 0.5
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -91,6 +94,10 @@ def stream_draft(item_id: int):
                 data["needs_escalation"] = True
             elif cited["status"] == "expired":
                 warnings.append(f"Cited policy {cited['policy_id']} is expired")
+                data["needs_escalation"] = True
+
+            if data["confidence"] < LOW_CONFIDENCE_THRESHOLD:
+                warnings.append(f"Low confidence ({data['confidence']:.0%})")
                 data["needs_escalation"] = True
 
             with get_conn() as conn:

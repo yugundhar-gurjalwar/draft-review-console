@@ -42,6 +42,8 @@ def test_expired_policy_is_flagged_and_escalated(client):
     assert final["cited_policy_id"] == "POL-FIN-2025-001"
     assert final["needs_escalation"] is True
     assert any("expired" in w for w in final["warnings"])
+    assert any("Low confidence" in w for w in final["warnings"])  # mock gives 0.42 for expired policies
+    assert len(final["warnings"]) == 2
 
 
 def test_approve_flow_and_history(client):
@@ -97,3 +99,35 @@ def test_stats(client):
     client.post("/api/items/4/decision", json={"action": "edit", "final_text": "x"})
     s = client.get("/api/stats").json()
     assert s["approval_rate"] == 0.5 and s["edit_rate"] == 0.5
+
+
+def test_confident_draft_has_no_warnings(client):
+    final = stream(client, 3)[-1][1]
+    assert final["warnings"] == []
+
+
+def _force_confidence(monkeypatch, value):
+    import json
+
+    from app.llm import MockLLM
+
+    monkeypatch.setattr(
+        MockLLM,
+        "raw_meta",
+        lambda self, item, policy, answer: json.dumps(
+            {"cited_policy_id": policy["policy_id"], "confidence": value, "needs_escalation": False}
+        ),
+    )
+
+
+def test_confidence_exactly_at_threshold_is_not_flagged(client, monkeypatch):
+    _force_confidence(monkeypatch, 0.5)
+    final = stream(client, 3)[-1][1]
+    assert final["warnings"] == [] and final["needs_escalation"] is False
+
+
+def test_confidence_just_below_threshold_forces_escalation(client, monkeypatch):
+    _force_confidence(monkeypatch, 0.49)
+    final = stream(client, 3)[-1][1]
+    assert final["needs_escalation"] is True
+    assert final["warnings"] == ["Low confidence (49%)"]
